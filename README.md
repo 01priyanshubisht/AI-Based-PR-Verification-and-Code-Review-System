@@ -242,18 +242,10 @@ Design and evidence live in [`docs/`](docs/):
 ---
 
 ## 👥 Team
-
-**Team ID:** `MP2026CSE83`
 **Institution:** Graphic Era Deemed to be University, Dehradun, India
 **Department:** Computer Science & Engineering
 
-| Member | Roll no. |
-|---|---|
-| Sahil Sharma | GE-232023583 |
-| Ashirwad Kumar | GE-232023737 |
 | Priyanshu Bisht | GE-232023534 |
-
-**Project guide:** Prof. (Dr.) Akansha Gupta, Department of Computer Science & Engineering
 
 ---
 
