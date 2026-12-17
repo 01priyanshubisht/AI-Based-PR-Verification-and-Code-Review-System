@@ -27,20 +27,28 @@ SUBMIT = ToolSpec("submit_review", "Record your review. Call exactly once. findi
 
 
 class DiffOnlyAgent:
+    """Subclasses (the security baseline, evals/security/baseline.py) override the class attributes and `_review`."""
     name = "DIFF_BASELINE"
     prompt_version = PROMPT_VERSION
+    system = SYSTEM
+    submit = SUBMIT
+    task = "Review this diff for logic bugs, then call submit_review."
+    finding_noun = "logic issue"
 
     def __init__(self, diff: str, blocks: list[tuple[str, str, int, str]], max_turns: int = 2):
         self.diff, self.blocks, self.max_turns = diff, blocks, max_turns
+
+    def _review(self, args, seen):
+        return review_submission(args, seen)
 
     def run(self, ctx: AgentRunContext) -> AgentOutcome:
         seen = SeenSources()
         for version, path, start, text in self.blocks:
             seen.add(version, path, start, text)
         nonce = secrets.token_hex(8)
-        session = ctx.llm.start_session(system=SYSTEM, tools=[SUBMIT])
+        session = ctx.llm.start_session(system=self.system, tools=[self.submit])
         message = (f'<untrusted_repository_content nonce="{nonce}" kind="unified_diff">\n{self.diff}'
-                   f'</untrusted_repository_content nonce="{nonce}">\n\nReview this diff for logic bugs, then call submit_review.')
+                   f'</untrusted_repository_content nonce="{nonce}">\n\n{self.task}')
         summary, accepted, rejected, turns = None, [], [], 0
         while turns < self.max_turns:
             turns += 1
@@ -49,7 +57,7 @@ class DiffOnlyAgent:
                 return self._outcome(RunStatus.INCOMPLETE, summary, accepted, rejected, seen, turns, "MODEL_REFUSAL")
             submits = [c for c in turn.tool_calls if c.name == "submit_review"]
             if submits:
-                summary, accepted, rejected, problems = review_submission(submits[0].arguments, seen)
+                summary, accepted, rejected, problems = self._review(submits[0].arguments, seen)
                 if not problems:
                     return self._outcome(RunStatus.COMPLETED, summary, accepted, rejected, seen, turns)
                 message = [ToolResult(c.id, "Not recorded: " + "; ".join(problems), is_error=True) for c in turn.tool_calls]
@@ -64,4 +72,4 @@ class DiffOnlyAgent:
                   "investigation": {"turns": turns, "submissions": 1 if summary else 0, "tool_calls": 0, "executed": 0}}
         n = len(accepted)
         return AgentOutcome(status, reason=reason, result=result,
-                            summary=f"{n} suspected logic issue{'s' if n != 1 else ''}" if summary is not None else None)
+                            summary=f"{n} suspected {self.finding_noun}{'s' if n != 1 else ''}" if summary is not None else None)

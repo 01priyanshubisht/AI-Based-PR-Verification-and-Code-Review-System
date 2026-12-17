@@ -6,8 +6,9 @@ Logic Agent evaluation (docs/30 §L4-B) on the corpus in evals/logic/cases, buil
     python -m scripts.eval_logic_agent --cases bug03 --repeats 1 --allow-paid --max-total-usd 2
                                                             # real API calls: one case once, both systems (the plan's first step)
 
-Systems: `logic` (the Logic Agent with its tools), `baseline` (same model, unified diff only, one call) and `security` (the
-Security Agent; use it with --corpus security, the cases in evals/security/cases). The dry run also prints the Security
+Systems: `logic` (the Logic Agent with its tools), `baseline` (same model, unified diff only, one call), `security` (the
+Security Agent; use it with --corpus security, the cases in evals/security/cases) and `security_baseline` (same model,
+unified diff only, the Security Agent's criteria and checks: evals/security/baseline.py). The dry run also prints the Security
 Agent's gate decision for every case (skip = no model call), so the gate can be checked on both corpora for free. Findings of both are
 validated at the pins (L3) before scoring. --allow-paid needs --max-total-usd: the run stops before the next run once the
 recorded cost reaches it (each run is also bounded by the configured run limits). Results go to --out (default
@@ -25,7 +26,7 @@ from decimal import Decimal
 from pathlib import Path
 
 SYSTEMS = ("logic", "baseline")                    # the default systems (the Logic Agent evaluation)
-ALL_SYSTEMS = SYSTEMS + ("security",)
+ALL_SYSTEMS = SYSTEMS + ("security", "security_baseline")
 
 
 def measure(case, engine, version=None) -> dict:
@@ -46,9 +47,12 @@ def measure(case, engine, version=None) -> dict:
         gate = decide(ctx, pinned)
     diff = unified_diff(case)
     from app.agents.logic import prompts
+    from evals.security import baseline as sec_baseline
     return {"case": case.id, "kind": case.kind, "prefix": static_prefix_tokens(get_profile(version).system_prompt, TOOLS),
             "first_message": estimate_tokens(prompts.first_message(ctx.text, "0" * 16)),
             "baseline_prompt": static_prefix_tokens(baseline.SYSTEM, [baseline.SUBMIT]) + estimate_tokens(diff) + 40,
+            "security_baseline_prompt": static_prefix_tokens(sec_baseline.SYSTEM, [sec_baseline.SUBMIT_SPEC])
+                                        + estimate_tokens(diff) + 40,
             "context": ctx.stats(), "security_gate": "skip" if gate.skip else "run", "security_gate_reason": gate.reason}
 
 
@@ -59,6 +63,9 @@ def _agent(system: str, case, version=None):
     if system == "security":
         from app.agents.security import SecurityAgent
         return SecurityAgent()
+    if system == "security_baseline":
+        from evals.security.baseline import SecurityDiffOnlyAgent
+        return SecurityDiffOnlyAgent(unified_diff(case), diff_blocks(case))
     return LogicAgent(version=version) if system == "logic" else DiffOnlyAgent(unified_diff(case), diff_blocks(case))
 
 
@@ -67,11 +74,15 @@ QUOTA = "QUOTA_EXHAUSTED"
 
 def _prompt_version(version=None, systems=SYSTEMS) -> str:
     from app.agents.logic.profiles import get_profile
-    logic = get_profile(version).version
-    if "security" in systems:
-        from app.agents.security import prompts as sp
-        return ", ".join(v for v in (logic if set(systems) - {"security"} else None, sp.PROMPT_VERSION) if v)
-    return logic
+    security = {"security", "security_baseline"}
+    if not set(systems) & security:
+        return get_profile(version).version
+    from app.agents.security import prompts as sp
+    from evals.security import baseline as sb
+    parts = [get_profile(version).version if set(systems) - security else None,
+             sp.PROMPT_VERSION if "security" in systems else None,
+             sb.PROMPT_VERSION if "security_baseline" in systems else None]
+    return ", ".join(v for v in parts if v)
 
 
 def run_case(case, engine, provider_factory, *, systems=SYSTEMS, repeats=1, limits=None, budget_left=None, traces=None,
